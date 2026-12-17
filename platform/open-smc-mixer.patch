@@ -1,0 +1,1513 @@
+diff --git a/fw/boot/build.sh b/fw/boot/build.sh
+index 9125fd2..55de46f 100755
+--- a/fw/boot/build.sh
++++ b/fw/boot/build.sh
+@@ -5,6 +5,7 @@
+ set -euo pipefail
+ 
+ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
++DEPS="${SMCPAD_DEPS:-$ROOT}"
+ TOOLCHAIN="$(ls -d "$ROOT"/tools/jl-toolchain/jieli-linux-toolchains-*/ | head -1)"
+ # BOARD=pad (default) or mixer: the layout in boot.h (BOARD_SMC_MIXER), output in out/ or out-mixer/
+ BOARD="${BOARD:-pad}"
+@@ -16,7 +17,7 @@ esac
+ mkdir -p "$ROOT/fw/boot/$OUT"
+ 
+ docker run --rm --platform linux/amd64 --user "$(id -u):$(id -g)" -e DEFS="$DEFS" -e OUT="$OUT" \
+-    -v "$TOOLCHAIN:/opt/jieli:ro" -v "$ROOT/fw:/fw" -v "$ROOT/third_party/tinyusb:/tinyusb:ro" \
++    -v "$TOOLCHAIN:/opt/jieli:ro" -v "$ROOT/fw:/fw" -v "$DEPS/third_party/tinyusb:/tinyusb:ro" \
+     jl-build bash -c '
+         set -e
+         T=/opt/jieli/pi32v2/bin
+diff --git a/fw/build.sh b/fw/build.sh
+index 9e4e4a1..237a7fa 100755
+--- a/fw/build.sh
++++ b/fw/build.sh
+@@ -20,9 +20,10 @@ ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+ TEXT_BASE="${TEXT_BASE:-0x1E00120}"
+ TOOLCHAIN="$(ls -d "$ROOT"/tools/jl-toolchain/jieli-linux-toolchains-*/ | head -1)"
+ POSTBUILD="$(ls -d "$ROOT"/tools/jl-postbuild/jieli-linux-post-build-tools-*/ | head -1)"
+-SDK="$ROOT/sdk/fw-AC63_BT_SDK"
++DEPS="${SMCPAD_DEPS:-$ROOT}"
++SDK="$DEPS/sdk/fw-AC63_BT_SDK"
+ APP="$ROOT/fw/smcpad"
+-OUT="$APP/out"
++OUT="${SMCPAD_OUT:-$APP/out}"
+ mkdir -p "$OUT" "$ROOT/build_logs"
+ # USB stack: SMCPAD_TINYUSB=1 builds with TinyUSB and our BR25 driver (fw/smcpad/usb).
+ # Where the app area (directory) sits in flash, derived from TEXT_BASE: 0x1000 alone, 0x9000 behind
+@@ -31,11 +32,23 @@ APP_DIR=$(printf '0x%x' $((TEXT_BASE - 0x1E00120 + 0x1000)))
+ # SMCPAD_ARDUINO=1: the Arduino runtime instead of the console; the link leaves setup()/loop()
+ # undefined and the LTO output becomes the core object (fw/smcpad/out/core, fw/arduino).
+ SMCPAD_ARDUINO="${SMCPAD_ARDUINO:-0}"
++SMCPAD_BT_AUDIO="${SMCPAD_BT_AUDIO:-0}"
++BT_REFERENCE_ARGS=()
++if [ "$SMCPAD_BT_AUDIO" = 1 ]; then
++    BT_REFERENCE="$DEPS/sdk/AC696N_SDK_V1.7.0"
++    [ -s "$BT_REFERENCE/include_lib/liba/br25/btstack.a" ] || {
++        echo 'Bluetooth audio requires the sdk/AC696N_SDK_V1.7.0 submodule.' >&2
++        exit 1
++    }
++    BT_REFERENCE_ARGS=(-v "$BT_REFERENCE:/bt-reference:ro")
++fi
+ SMCPAD_LFLAGS=""
+ [ "$SMCPAD_ARDUINO" = 1 ] && SMCPAD_LFLAGS="--unresolved-symbols=ignore-all"
+ { printf '#define SMCPAD_TINYUSB %s\n' "${SMCPAD_TINYUSB:-0}"
+   printf '#define SMCPAD_APP_DIR %s\n' "$APP_DIR"
+   printf '#define SMCPAD_ARDUINO %s\n' "$SMCPAD_ARDUINO"
++  printf '#define SMCPAD_USB_AUDIO %s\n' "${SMCPAD_USB_AUDIO:-0}"
++  printf '#define SMCPAD_BT_AUDIO %s\n' "$SMCPAD_BT_AUDIO"
+   printf '#define SMC_MIXER %s\n' "$([ "${BOARD:-pad}" = mixer ] && echo 1 || echo 0)"; } > "$APP/usb/smcpad_usb_build.h"
+ echo "board: ${BOARD:-pad}"
+ echo "USB stack: $([ "${SMCPAD_TINYUSB:-0}" = 1 ] && echo TinyUSB || echo JieLi SDK)"
+@@ -47,11 +60,14 @@ docker image inspect jl-build >/dev/null 2>&1 || \
+ echo "linking at $TEXT_BASE"
+ docker run --rm --platform linux/amd64 -e TEXT_BASE="$TEXT_BASE" \
+     -e SMCPAD_ARDUINO="$SMCPAD_ARDUINO" -e SMCPAD_LFLAGS="$SMCPAD_LFLAGS" \
++    -e SMCPAD_BT_AUDIO="$SMCPAD_BT_AUDIO" \
++    -e SMCPAD_BT_AUDIO_FULL_STACK="${SMCPAD_BT_AUDIO_FULL_STACK:-0}" \
+     -v "$TOOLCHAIN:/opt/jieli:ro" -v "$POSTBUILD:/opt/utils:ro" \
+     -v "$SDK:/work" -v "$APP:/work/apps/smcpad" -v "$OUT:/out" \
+-    -v "$ROOT/third_party/tinyusb:/work/third_party/tinyusb:ro" \
++    "${BT_REFERENCE_ARGS[@]}" \
++    -v "$DEPS/third_party/tinyusb:/work/third_party/tinyusb:ro" \
+     jl-build bash -c '
+-        set -e; ulimit -n 8192
++        set -eo pipefail; ulimit -n 8192
+         T=/opt/jieli/pi32v2/bin
+         cd apps/smcpad/board/br25
+         rm -f ../../../../cpu/br25/tools/sdk.elf
+@@ -73,6 +89,13 @@ docker run --rm --platform linux/amd64 -e TEXT_BASE="$TEXT_BASE" \
+         sed -i "s/^\( *\)chip_reset = ABSOLUTE(0x117fcc);/\1chip_reset = smcpad_chip_reset;\n\1smcpad_rom_chip_reset = ABSOLUTE(0x117fcc);/" \
+             ../../../../cpu/br25/sdk.ld
+         grep -q "smcpad_rom_chip_reset" ../../../../cpu/br25/sdk.ld
++        # The SBC encoder (the only .media.*.text section) runs from RAM instead of through the
++        # flash cache: the rhythm path of the drone engine needs the time. About 6 KB of heap.
++        if [ "$SMCPAD_BT_AUDIO" = 1 ]; then
++            sed -i "/^ *\*(\.media\.\*\.text)$/d" ../../../../cpu/br25/sdk.ld
++            sed -i "0,/^ *\*(\.volatile_ram_code)$/s//        *(.volatile_ram_code)\n        *(.media.*.text)/" ../../../../cpu/br25/sdk.ld
++            [ "$(grep -c "(\.media\.\*\.text)" ../../../../cpu/br25/sdk.ld)" = 1 ]
++        fi
+         # the runtime API (fw/smcpad/arduino/api.symbols) survives LTO for the sketch to call
+         cat ../../arduino/api.symbols >> ../../../../cpu/br25/sdk_used_list.used
+         if [ "$SMCPAD_ARDUINO" = 1 ]; then
+@@ -87,6 +110,16 @@ docker run --rm --platform linux/amd64 -e TEXT_BASE="$TEXT_BASE" \
+             $T/clang -target pi32v2 -mcpu=r3 -Oz -ffreestanding -fno-builtin -w -c objs/api_keep.c -o objs/api_keep.o
+             export SMCPAD_LFLAGS="$SMCPAD_LFLAGS objs/api_keep.o"
+         fi
++        if [ "$SMCPAD_BT_AUDIO_FULL_STACK" = 1 ]; then
++            export SMCPAD_BTSTACK_ARCHIVE=/bt-reference/include_lib/liba/br25/btstack.a
++            sed -i '\''/btstack_data_start = \.;/a\        *(.btstack_hdl_pool)'\'' ../../../../cpu/br25/sdk.ld
++        elif [ "$SMCPAD_BT_AUDIO" = 1 ]; then
++            # Keep the transmitter, A2DP profile and AVDTP transport from the same SDK.
++            for member in a2dp_source a2dp avdtp; do
++                $T/ar p /bt-reference/include_lib/liba/br25/btstack.a "$member.c.o" > "/out/drum-$member.o"
++                export SMCPAD_LFLAGS="$SMCPAD_LFLAGS /out/drum-$member.o"
++            done
++        fi
+         make -j8 ../../../../cpu/br25/tools/sdk.elf 2>&1 | grep -v "stack size limit"
+         cd ../../../../cpu/br25/tools
+         cp sdk.elf /out/sdk.elf
+diff --git a/fw/smcpad/arduino/smcmixer_hw.c b/fw/smcpad/arduino/smcmixer_hw.c
+index b6a7451..998aaa9 100644
+--- a/fw/smcpad/arduino/smcmixer_hw.c
++++ b/fw/smcpad/arduino/smcmixer_hw.c
+@@ -90,6 +90,9 @@ static u64 matrix_acc;
+ static u8 scan_col;                         /* the column latched right now */
+ static u8 led_phase, led_ticks;
+ static volatile u16 led_seg[4];             /* per phase: segment bits lit */
++/* Dim LEDs light for the first of the phase's four ticks only: a quarter of full brightness,
++ * still refreshed at 250 Hz, so they do not flicker. */
++static volatile u16 led_dim[4];
+ static u8 led_state[SMCMIXER_NUM_LEDS];
+ static u64 buttons_state, buttons_candidate;
+ static u8 buttons_stable;
+@@ -213,7 +216,7 @@ static void hw_tick_isr(void)
+         new_phase = 1;
+         commons_off();
+     }
+-    seg = led_seg[led_phase];
++    seg = led_seg[led_phase] | (led_ticks == 0 ? led_dim[led_phase] : 0);
+     sr_write32((0xFFFF0000u & ~column_bits(scan_col)) | (~seg & 0xFFFFu));
+     if (new_phase && seg) {
+         common_on(led_phase);
+@@ -234,11 +237,24 @@ void smcmixer_led_raw(int pos, int on)
+ 
+ void smcmixer_led_set(int led, int on)
+ {
++    smcmixer_led_level(led, on ? SMCMIXER_LED_BRIGHT : SMCMIXER_LED_OFF);
++}
++
++void smcmixer_led_level(int led, int level)
++{
++    int pos;
++
+     if (led < 0 || led >= SMCMIXER_NUM_LEDS) {
+         return;
+     }
+-    led_state[led] = on ? 1 : 0;
+-    smcmixer_led_raw((led_pos[led] & 0xF) * 16 + (led_pos[led] >> 4), on);
++    pos = (led_pos[led] & 0xF) * 16 + (led_pos[led] >> 4);
++    led_state[led] = level == SMCMIXER_LED_BRIGHT;
++    smcmixer_led_raw(pos, level == SMCMIXER_LED_BRIGHT);
++    if (level == SMCMIXER_LED_DIM) {
++        led_dim[pos >> 4] |= 1u << (pos & 15);
++    } else {
++        led_dim[pos >> 4] &= ~(1u << (pos & 15));
++    }
+ }
+ 
+ int smcmixer_led(int led)
+diff --git a/fw/smcpad/arduino/smcmixer_hw.h b/fw/smcpad/arduino/smcmixer_hw.h
+index d1c3450..2e7148a 100644
+--- a/fw/smcpad/arduino/smcmixer_hw.h
++++ b/fw/smcpad/arduino/smcmixer_hw.h
+@@ -60,6 +60,8 @@ int32_t smcmixer_encoder(int encoder);              /* steps since start */
+ uint16_t smcmixer_fader(int fader);                 /* 0..1023, smoothed */
+ uint64_t smcmixer_matrix_raw(void);                 /* bit (column * 4 + row): closed */
+ void smcmixer_led_set(int led, int on);
++enum { SMCMIXER_LED_OFF, SMCMIXER_LED_DIM, SMCMIXER_LED_BRIGHT };
++void smcmixer_led_level(int led, int level);           /* SMCMIXER_LED_OFF / _DIM / _BRIGHT */
+ int smcmixer_led(int led);
+ void smcmixer_led_raw(int pos, int on);             /* pos = phase * 16 + segment */
+ 
+diff --git a/fw/smcpad/arduino/smcpad_rt.c b/fw/smcpad/arduino/smcpad_rt.c
+index 9aae800..b4528f8 100644
+--- a/fw/smcpad/arduino/smcpad_rt.c
++++ b/fw/smcpad/arduino/smcpad_rt.c
+@@ -28,6 +28,9 @@ void smcpad_boot_ok(void)
+ 
+ void smcpad_reset(void)
+ {
++#if SMCPAD_BT_AUDIO
++    smcpad_a2dp_prepare_reset();
++#endif
+     local_irq_disable();
+     JL_USB->CON0 = 0;
+     JL_USB_IO->CON0 &= ~(BIT(DPPU) | BIT(DMPU) | BIT(DPPD) | BIT(DMPD));
+@@ -317,3 +320,81 @@ void smcpad_serial_flush(void)
+ }
+ 
+ #endif
++
++#if CFG_TUD_AUDIO
++static bool audio_streaming;
++
++bool tud_audio_set_itf_cb(uint8_t rhport, tusb_control_request_t const *request)
++{
++    (void)rhport;
++    audio_streaming = tu_u16_low(request->wValue) == 1;
++    return true;
++}
++
++bool tud_audio_set_itf_close_ep_cb(uint8_t rhport, tusb_control_request_t const *request)
++{
++    (void)rhport;
++    (void)request;
++    audio_streaming = false;
++    return true;
++}
++
++bool tud_audio_get_req_entity_cb(uint8_t rhport, tusb_control_request_t const *request)
++{
++    const uint8_t entity = tu_u16_high(request->wIndex);
++    const uint8_t control = tu_u16_high(request->wValue);
++    if (entity != 4) return false;
++    if (control == AUDIO20_CS_CTRL_CLK_VALID && request->bRequest == AUDIO20_CS_REQ_CUR) {
++        const uint8_t valid = 1;
++        return tud_audio_buffer_and_schedule_control_xfer(rhport, request, &valid, sizeof(valid));
++    }
++    if (control != AUDIO20_CS_CTRL_SAM_FREQ) return false;
++    if (request->bRequest == AUDIO20_CS_REQ_CUR) {
++        const uint32_t rate = SMCPAD_AUDIO_RATE;
++        return tud_audio_buffer_and_schedule_control_xfer(rhport, request, &rate, sizeof(rate));
++    }
++    if (request->bRequest == AUDIO20_CS_REQ_RANGE) {
++        const audio20_control_range_4_n_t(1) range = {
++            .wNumSubRanges = 1, .subrange = {{SMCPAD_AUDIO_RATE, SMCPAD_AUDIO_RATE, 0}}
++        };
++        return tud_audio_buffer_and_schedule_control_xfer(rhport, request, &range, sizeof(range));
++    }
++    return false;
++}
++#endif
++
++int smcpad_audio_active(void)
++{
++#if CFG_TUD_AUDIO
++    return audio_streaming && tud_audio_mounted();
++#else
++    return 0;
++#endif
++}
++
++uint32_t smcpad_audio_space(void)
++{
++#if CFG_TUD_AUDIO
++    if (smcpad_audio_active()) {
++        tu_fifo_t *fifo = tud_audio_get_ep_in_ff();
++        const unsigned queued = tu_fifo_count(fifo) / (SMCPAD_AUDIO_CHANNELS * sizeof(int16_t));
++        // Keep only two USB frames queued so track edits are audible promptly.
++        return queued < 48u ? 48u - queued : 0;
++    }
++#endif
++    return 0;
++}
++
++uint32_t smcpad_audio_write(const int16_t *samples, uint32_t count)
++{
++#if CFG_TUD_AUDIO
++    const uint32_t space = smcpad_audio_space();
++    if (count > space) count = space;
++    const uint32_t frame = SMCPAD_AUDIO_CHANNELS * sizeof(*samples);
++    if (count) return tud_audio_write(samples, count * frame) / frame;
++#else
++    (void)samples;
++    (void)count;
++#endif
++    return 0;
++}
+diff --git a/fw/smcpad/arduino/smcpad_rt.h b/fw/smcpad/arduino/smcpad_rt.h
+index 4cc4a93..c2e0ab7 100644
+--- a/fw/smcpad/arduino/smcpad_rt.h
++++ b/fw/smcpad/arduino/smcpad_rt.h
+@@ -38,6 +38,28 @@ int smcpad_usbmidi_write(const uint8_t packet[4]);     /* 1 when queued */
+ int smcpad_usbmidi_read(uint8_t packet[4]);            /* 1 when one was waiting */
+ void smcpad_usbmidi_flush(void);
+ 
++/* PCM frames available in the optional drum USB audio profile. Frames are interleaved
++ * stereo (left, right) at 24 kHz, here and in smcpad_a2dp_write(). */
++uint32_t smcpad_audio_space(void);
++int smcpad_audio_active(void);
++uint32_t smcpad_audio_write(const int16_t *samples, uint32_t count);
++
++void smcpad_a2dp_begin(void);
++int smcpad_a2dp_prepare_reset(void);
++int smcpad_a2dp_connect(uint8_t *address);
++void smcpad_a2dp_enable(int on);            /* off at power-up; on searches for a speaker */
++int smcpad_a2dp_enabled(void);
++int smcpad_a2dp_candidate(unsigned index, uint8_t *address, int *rssi);
++int smcpad_a2dp_active(void);
++void smcpad_a2dp_stats(uint32_t *values);     /* 22 values */
++/* Track Bluetooth consumption while USB sets the source clock. */
++void smcpad_a2dp_follow_usb(int enabled);
++void smcpad_a2dp_write(const int16_t *samples, uint32_t count);
++/* Encoded frames waiting for the radio, and the queue's size. A source that renders only
++ * while this stays low follows the radio's clock instead of dropping frames. */
++int smcpad_a2dp_queued(void);
++#define SMCPAD_A2DP_QUEUE_FRAMES 24
++
+ /* persistent storage: 49 keys (0..48), each a blob of up to a few KB, in the SDK's VM (16 KB
+  * of flash in all, kept across firmware updates). Return the length read / written, <= 0 on
+  * error or when the key was never written. Writing erases flash: not in a tight loop. */
+diff --git a/fw/smcpad/board/br25/Makefile b/fw/smcpad/board/br25/Makefile
+index 26d9229..158850e 100644
+--- a/fw/smcpad/board/br25/Makefile
++++ b/fw/smcpad/board/br25/Makefile
+@@ -273,6 +273,7 @@ c_SRC_FILES := \
+ 	../../../../third_party/tinyusb/src/device/usbd.c \
+ 	../../../../third_party/tinyusb/src/class/cdc/cdc_device.c \
+ 	../../../../third_party/tinyusb/src/class/midi/midi_device.c \
++	../../../../third_party/tinyusb/src/class/audio/audio_device.c \
+ 	../../../../third_party/tinyusb/src/class/dfu/dfu_device.c \
+ 	../../../../third_party/tinyusb/src/class/msc/msc_device.c \
+ 	../../../../apps/smcpad/board/br25/board_ac6363f_mouse.c \
+@@ -298,6 +299,9 @@ c_SRC_FILES := \
+ 	../../../../apps/smcpad/examples/smcpad_test/smcpad_bringup.c \
+ 	../../../../apps/smcpad/examples/smcpad_test/smcpad_pads.c \
+ 	../../../../apps/smcpad/arduino/smcpad_rt.c \
++	../../../../apps/smcpad/arduino/smcpad_a2dp.c \
++	../../../../apps/smcpad/examples/mixer/drone_audio.c \
++	../../../../apps/smcpad/examples/mixer/drone_synth.c \
+ 	../../../../apps/smcpad/arduino/smcpad_hw.c \
+ 	../../../../apps/smcpad/arduino/smcmixer_hw.c \
+ 	../../../../apps/smcpad/examples/mixer/mixer_app.c \
+@@ -384,6 +388,7 @@ cxx_SRC_FILES :=
+ 
+ 
+ # 链接参数
++SMCPAD_BTSTACK_ARCHIVE ?= ../../../../cpu/br25/liba/btstack.a
+ LFLAGS := $(SMCPAD_LFLAGS) \
+ 	--plugin-opt=-pi32v2-always-use-itblock=false \
+ 	--plugin-opt=-enable-ipra=true \
+@@ -405,7 +410,7 @@ LFLAGS := $(SMCPAD_LFLAGS) \
+ 	--start-group \
+ 	../../../../cpu/br25/liba/cpu.a \
+ 	../../../../cpu/br25/liba/system.a \
+-	../../../../cpu/br25/liba/btstack.a \
++	$(SMCPAD_BTSTACK_ARCHIVE) \
+ 	../../../../cpu/br25/liba/btctrler.a \
+ 	../../../../cpu/br25/liba/crypto_toolbox_Osize.a \
+ 	../../../../cpu/br25/liba/agreement.a \
+@@ -519,6 +524,9 @@ $(OUT_ELF): $(OBJS)
+ endif
+ 
+ 
++# Keep the sample loop fast while the rest of the firmware stays size-optimized.
++$(BUILD_DIR)/apps/smcpad/examples/mixer/drone_synth.c.o: CFLAGS += -O2
++
+ $(BUILD_DIR)/%.c.o : $(ROOT_PREFIX)/%.c
+ 	$(info +CC $<)
+ 	$(QUITE) $(MKDIR) $(@D)
+diff --git a/fw/smcpad/board/br25/board_smcpad_cfg.h b/fw/smcpad/board/br25/board_smcpad_cfg.h
+index 26dfae1..46e9310 100644
+--- a/fw/smcpad/board/br25/board_smcpad_cfg.h
++++ b/fw/smcpad/board/br25/board_smcpad_cfg.h
+@@ -325,7 +325,11 @@ DAC硬件上的连接方式,可选的配置：
+ //                                  时钟配置                                       //
+ //*********************************************************************************//
+ #define TCFG_CLOCK_SYS_SRC					SYS_CLOCK_INPUT_PLL_BT_OSC   //系统时钟源选择
+-#define TCFG_CLOCK_SYS_HZ					96000000                     //系统时钟设置
++#if SMC_MIXER && SMCPAD_BT_AUDIO
++#define TCFG_CLOCK_SYS_HZ                   192000000
++#else
++#define TCFG_CLOCK_SYS_HZ                   96000000
++#endif
+ #define TCFG_CLOCK_OSC_HZ					24000000                     //外界晶振频率设置
+ #define TCFG_CLOCK_MODE                     CLOCK_MODE_ADAPTIVE
+ 
+@@ -377,8 +381,9 @@ DAC硬件上的连接方式,可选的配置：
+ //                                  蓝牙配置                                       //
+ //*********************************************************************************//
+ #define TCFG_USER_TWS_ENABLE                      0   //tws功能使能
+-#define TCFG_USER_BLE_ENABLE                      1   //BLE功能使能 (BLE-MIDI, smcpad_blemidi.c)
+-#define TCFG_USER_EDR_ENABLE                      0   //EDR功能使能
++#include "smcpad_usb_cfg.h"
++#define TCFG_USER_BLE_ENABLE                      (!SMCPAD_BT_AUDIO && !(SMC_MIXER && SMCPAD_USB_AUDIO))
++#define TCFG_USER_EDR_ENABLE                      SMCPAD_BT_AUDIO
+ 
+ #define USER_SUPPORT_PROFILE_SPP    0
+ #define USER_SUPPORT_PROFILE_HFP    0
+@@ -407,7 +412,7 @@ DAC硬件上的连接方式,可选的配置：
+ //*********************************************************************************//
+ //                                 时钟配置                                    //
+ //*********************************************************************************//
+-#define CONFIG_BT_NORMAL_HZ	            (96 * 1000000L)
++#define CONFIG_BT_NORMAL_HZ	            (TCFG_CLOCK_SYS_HZ)
+ 
+ //*********************************************************************************//
+ //                           (Yes/No)语音识别使能                                  //
+diff --git a/fw/smcpad/config/lib_btctrler_config.c b/fw/smcpad/config/lib_btctrler_config.c
+index 649e1af..59d6a4a 100644
+--- a/fw/smcpad/config/lib_btctrler_config.c
++++ b/fw/smcpad/config/lib_btctrler_config.c
+@@ -99,7 +99,7 @@ const int CONFIG_TEST_DUT_CODE            = 1;
+ const int CONFIG_TEST_FCC_CODE            = 1;
+ const int CONFIG_TEST_DUT_ONLY_BOX_CODE   = 0;
+ 
+-const int CONFIG_BREDR_INQUIRY   =  0;
++const int CONFIG_BREDR_INQUIRY   =  SMCPAD_BT_AUDIO;
+ const int CONFIG_INQUIRY_PAGE_OFFSET_ADJUST =  0;
+ 
+ 
+@@ -113,7 +113,7 @@ const int ESCO_FORWARD_ENABLE = 0;
+ const int config_bt_function  =  0;
+ 
+ ///bredr 强制 做 maseter
+-const int config_btctler_bredr_master = 0;
++const int config_btctler_bredr_master = SMCPAD_BT_AUDIO;
+ const int config_btctler_dual_a2dp  = 0;
+ 
+ ///afh maseter 使用app设置的map 通过USER_CTRL_AFH_CHANNEL 设置
+diff --git a/fw/smcpad/config/lib_profile_config.c b/fw/smcpad/config/lib_profile_config.c
+index ffdc48e..fb05f18 100644
+--- a/fw/smcpad/config/lib_profile_config.c
++++ b/fw/smcpad/config/lib_profile_config.c
+@@ -287,8 +287,19 @@ u8 *get_profile_pool_addr(void)
+ const u8 a2dp_mutual_support = 0;
+ const u8 more_addr_reconnect_support = 0;
+ const u8 more_avctp_cmd_support = 0;
+-const u8 hci_inquiry_support = 0;
+-const u8 btstack_emitter_support  = 0;  /*定义用于优化代码编译*/
++const u8 hci_inquiry_support = SMCPAD_BT_AUDIO;
++const u8 btstack_emitter_support = SMCPAD_BT_AUDIO;
++#if SMCPAD_BT_AUDIO
++/* Use the SDK task table for BTstack, as in the AC696N reference. */
++const int config_btstask_use_malloc = 0;
++const u8 emitter_hfp_hf_support = 0;
++u8 a2dp_profile_support = 2;
++extern const u8 sdp_a2dp_source_service_data[];
++SDP_RECORD_HANDLER_REGISTER(a2dp_src_sdp_record_item) = {
++    .service_record = (u8 *)sdp_a2dp_source_service_data,
++    .service_record_handle = 0x0001000B,
++};
++#endif
+ const u8 adt_profile_support = 0;
+ const u8 pbg_support_enable = 0;
+ 
+diff --git a/fw/smcpad/examples/idle/app_idle.c b/fw/smcpad/examples/idle/app_idle.c
+index 26f529d..92bf32a 100644
+--- a/fw/smcpad/examples/idle/app_idle.c
++++ b/fw/smcpad/examples/idle/app_idle.c
+@@ -60,6 +60,15 @@ static int idle_event_handler(struct application *app, struct sys_event *event)
+     case SYS_KEY_EVENT:
+         return 0;
+     case SYS_BT_EVENT:
++#if SMCPAD_BT_AUDIO
++        if ((u32)event->arg == SYS_BT_EVENT_TYPE_CON_STATUS) {
++            extern void smcpad_a2dp_status(struct bt_event *bt);
++            smcpad_a2dp_status(&event->u.bt);
++        } else if ((u32)event->arg == SYS_BT_EVENT_TYPE_HCI_STATUS) {
++            extern void smcpad_a2dp_hci(struct bt_event *bt);
++            smcpad_a2dp_hci(&event->u.bt);
++        }
++#else
+ #if TCFG_USER_BLE_ENABLE
+         /* BT_STATUS_INIT_OK -> btstack_ble_start_after_init() -> bt_ble_init() (BLE-MIDI) */
+         if ((u32)event->arg == SYS_BT_EVENT_TYPE_CON_STATUS) {
+@@ -69,6 +78,7 @@ static int idle_event_handler(struct application *app, struct sys_event *event)
+             extern int bt_comm_ble_hci_event_handler(struct bt_event *bt);
+             bt_comm_ble_hci_event_handler(&event->u.bt);
+         }
++#endif
+ #endif
+         return 0;
+     case SYS_DEVICE_EVENT:
+diff --git a/fw/smcpad/examples/mixer/mixer_app.c b/fw/smcpad/examples/mixer/mixer_app.c
+index 23cb377..ab5c2c4 100644
+--- a/fw/smcpad/examples/mixer/mixer_app.c
++++ b/fw/smcpad/examples/mixer/mixer_app.c
+@@ -41,6 +41,7 @@
+ #include "smcpad_rt.h"
+ #include "smcmixer_hw.h"
+ #include "mixer_app.h"
++#include "drone_audio.h"
+ #include "mixer_config.h"
+ 
+ #define NUM_STRIPS      8
+@@ -992,7 +993,10 @@ void mixer_config_changed(void)
+ void mixer_app_run(void)
+ {
+     smcmixer_event_t ev;
+-    u8 msg[3], pkt[4];
++    u8 pkt[4];
++#if !SMCPAD_BT_AUDIO
++    u8 msg[3];
++#endif
+ 
+     memset(cc_val, UNKNOWN, sizeof(cc_val));
+     memset(pb_val, UNKNOWN, sizeof(pb_val));
+@@ -1006,7 +1010,12 @@ void mixer_app_run(void)
+         fader_target[f].kind = 0xFF;
+     }
+     smcmixer_hw_begin();
++#if SMCPAD_USB_AUDIO || SMCPAD_BT_AUDIO
++    drone_audio_begin();
++#endif
++#if !SMCPAD_BT_AUDIO
+     mixer_blemidi_begin();
++#endif
+     faders_retarget_all();
+ 
+     for (;;) {
+@@ -1014,21 +1023,35 @@ void mixer_app_run(void)
+             switch (ev.type) {
+             case SMCMIXER_EV_BUTTON_DOWN:
+             case SMCMIXER_EV_BUTTON_UP:
++#if SMCPAD_USB_AUDIO || SMCPAD_BT_AUDIO
++                /* The drone owns the buttons, knobs and LEDs; the faders still send MIDI too. */
++                drone_audio_button(ev.index, ev.type == SMCMIXER_EV_BUTTON_DOWN, SHIFT_HELD());
++#else
+                 button(ev.index, ev.type == SMCMIXER_EV_BUTTON_DOWN);
++#endif
+                 break;
+             case SMCMIXER_EV_ENCODER:
++#if SMCPAD_USB_AUDIO || SMCPAD_BT_AUDIO
++                drone_audio_encoder(ev.index, ev.value);
++#else
+                 mcfg_event(MCTL_KNOB(ev.index), ev.value & 0xFFFF, page + 1, SHIFT_HELD());
+                 knob_turned(ev.index, ev.value);
++#endif
+                 break;
+             case SMCMIXER_EV_FADER:
++#if SMCPAD_USB_AUDIO || SMCPAD_BT_AUDIO
++                drone_audio_fader(ev.index, ev.value);
++#endif
+                 mcfg_event(MCTL_FADER(ev.index), ev.value, page + 1, SHIFT_HELD());
+                 fader_moved(ev.index, ev.value);
+                 break;
+             }
+         }
++#if !SMCPAD_BT_AUDIO
+         while (mixer_blemidi_read(msg)) {
+             midi_in(msg[0], msg[1], msg[2]);
+         }
++#endif
+         while (smcpad_usbmidi_read(pkt)) {
+             usbmidi_in(pkt);
+         }
+@@ -1050,10 +1073,17 @@ void mixer_app_run(void)
+             boot_combo_since = 0;
+         }
+         focus_tick();
++#if SMCPAD_USB_AUDIO || SMCPAD_BT_AUDIO
++        drone_audio_leds();
++#else
+         leds_update();
++#endif
+         values_save_if_due();
+         mixer_blemidi_poll();
+         smcpad_usbmidi_flush();
++#if SMCPAD_USB_AUDIO || SMCPAD_BT_AUDIO
++        drone_audio_poll();
++#endif
+         smcpad_yield();
+     }
+ }
+diff --git a/fw/smcpad/usb/dcd_br25.c b/fw/smcpad/usb/dcd_br25.c
+index 57182a7..130652f 100644
+--- a/fw/smcpad/usb/dcd_br25.c
++++ b/fw/smcpad/usb/dcd_br25.c
+@@ -104,6 +104,7 @@
+ #define TXCSR_SENDSTALL     0x10
+ #define TXCSR_SENTSTALL     0x20
+ #define TXCSR_CLRDATATOG    0x40
++#define TXCSRH_ISO          0x40
+ 
+ /* RxCSRL */
+ #define RXCSR_RXPKTRDY      0x01
+@@ -117,6 +118,11 @@
+ #define EP_MAX              TUP_DCD_ENDPOINT_MAX        /* EP0..EP4 */
+ #define EP0_SIZE            CFG_TUD_ENDPOINT0_SIZE
+ #define EP_BUF_SIZE         64                          /* full speed bulk/interrupt */
++#if SMCPAD_USB_AUDIO
++#define EP_TX_BUF_SIZE      128                         /* and the stereo audio IN endpoint */
++#else
++#define EP_TX_BUF_SIZE      EP_BUF_SIZE
++#endif
+ #define SIE_SPIN_LIMIT      SMCPAD_SPIN(20000u)
+ 
+ extern void bit_clr_ie(unsigned char index);
+@@ -200,7 +206,8 @@ static uint16_t sie_read16(uint8_t lo)
+  */
+ #define MAXP_REG        0xFF
+ static uint8_t ep0_buf[EP0_SIZE] __attribute__((aligned(4)));
+-static uint8_t ep_tx_buf[EP_MAX][EP_BUF_SIZE] __attribute__((aligned(4)));
++static uint8_t ep_tx_buf[EP_MAX][EP_TX_BUF_SIZE] __attribute__((aligned(4)));
++static uint16_t ep_in_mps[EP_MAX];
+ /* RX buffers are twice the packet size. The packet the FIFO queues behind the head one can be
+  * DMAed into RAM at RADR as it arrives, before ep_out_take() rewinds RADR -- i.e. right after
+  * the head packet, past a 64-byte buffer. It is written again at the start of the buffer when
+@@ -461,7 +468,8 @@ static bool ep0_xfer(uint8_t rhport, uint8_t ep_addr, uint8_t *buffer, uint16_t
+ static void ep_in_load(uint8_t epn)
+ {
+     pipe_t *p = &pipe_in[epn];
+-    uint16_t n = p->remaining < EP_BUF_SIZE ? p->remaining : EP_BUF_SIZE;
++    const uint16_t mps = ep_in_mps[epn];
++    uint16_t n = p->remaining < mps ? p->remaining : mps;
+ 
+     if (n) {
+         memcpy(ep_tx_buf[epn], p->buf, n);
+@@ -670,13 +678,17 @@ bool dcd_edpt_open(uint8_t rhport, tusb_desc_endpoint_t const *desc)
+     uint16_t mps = tu_edpt_packet_size(desc);
+ 
+     (void)rhport;
+-    TU_ASSERT(epn > 0 && epn < EP_MAX && mps <= EP_BUF_SIZE);
++    TU_ASSERT(epn > 0 && epn < EP_MAX && mps <= (in ? EP_TX_BUF_SIZE : EP_BUF_SIZE));
+     usb_irq_off();
+     sie_index(epn);
+     if (in) {
+         memset(&pipe_in[epn], 0, sizeof(pipe_t));
++        ep_in_mps[epn] = mps;
+         USB_EP_TADR(epn) = (uint32_t)ep_tx_buf[epn];
+         sie_write(SIE_TXMAXP, MAXP_REG);
++#if SMCPAD_USB_AUDIO
++        sie_write(SIE_TXCSRH, desc->bmAttributes.xfer == TUSB_XFER_ISOCHRONOUS ? TXCSRH_ISO : 0);
++#endif
+         sie_write(SIE_CSR0, TXCSR_CLRDATATOG | TXCSR_FLUSHFIFO);
+         sie_write(SIE_INTRTXE1, sie_read(SIE_INTRTXE1) | (uint8_t)(1u << epn));
+     } else {
+@@ -691,6 +703,28 @@ bool dcd_edpt_open(uint8_t rhport, tusb_desc_endpoint_t const *desc)
+     return true;
+ }
+ 
++#if SMCPAD_USB_AUDIO
++void dcd_edpt_close(uint8_t rhport, uint8_t ep_addr)
++{
++    const uint8_t epn = tu_edpt_number(ep_addr);
++    (void)rhport;
++    if (epn == 0 || epn >= EP_MAX) return;
++    usb_irq_off();
++    sie_index(epn);
++    if (tu_edpt_dir(ep_addr) == TUSB_DIR_IN) {
++        sie_write(SIE_INTRTXE1, sie_read(SIE_INTRTXE1) & (uint8_t)~(1u << epn));
++        sie_write(SIE_CSR0, TXCSR_FLUSHFIFO);
++        sie_write(SIE_TXCSRH, 0);
++        memset(&pipe_in[epn], 0, sizeof(pipe_t));
++    } else {
++        rx_irq_enable(epn, false);
++        sie_write(SIE_RXCSRL, RXCSR_FLUSHFIFO);
++        memset(&pipe_out[epn], 0, sizeof(pipe_t));
++    }
++    usb_irq_on();
++}
++#endif
++
+ void dcd_edpt_close_all(uint8_t rhport)
+ {
+     (void)rhport;
+diff --git a/fw/smcpad/usb/smcpad_usb_cfg.h b/fw/smcpad/usb/smcpad_usb_cfg.h
+index c857cc8..eeb3a78 100644
+--- a/fw/smcpad/usb/smcpad_usb_cfg.h
++++ b/fw/smcpad/usb/smcpad_usb_cfg.h
+@@ -15,6 +15,12 @@
+ #ifndef SMC_MIXER
+ #define SMC_MIXER 0
+ #endif
++#ifndef SMCPAD_USB_AUDIO
++#define SMCPAD_USB_AUDIO 0
++#endif
++#ifndef SMCPAD_BT_AUDIO
++#define SMCPAD_BT_AUDIO 0
++#endif
+ /* Flash offset of our app area's directory (0x1000, or 0x9000 behind the bootloader). */
+ #ifndef SMCPAD_APP_DIR
+ #define SMCPAD_APP_DIR 0x1000
+diff --git a/fw/smcpad/usb/tusb_config.h b/fw/smcpad/usb/tusb_config.h
+index 2b98534..2385cac 100644
+--- a/fw/smcpad/usb/tusb_config.h
++++ b/fw/smcpad/usb/tusb_config.h
+@@ -28,6 +28,18 @@
+ #define CFG_TUD_MIDI_RX_BUFSIZE     1024        /* a whole Drum Rack picture (518 B of SysEx) */
+ #define CFG_TUD_MIDI_TX_BUFSIZE     256
+ #define CFG_TUD_MIDI_EP_BUFSIZE     64
++#if SMCPAD_USB_AUDIO
++#define TUP_DCD_EDPT_CLOSE_API
++#define CFG_TUD_AUDIO                       1
++#define CFG_TUD_AUDIO_ENABLE_EP_IN          1
++#define SMCPAD_AUDIO_RATE                   24000u
++#define SMCPAD_AUDIO_CHANNELS               2u
++#define SMCPAD_AUDIO_PACKET                 (2u * SMCPAD_AUDIO_CHANNELS * SMCPAD_AUDIO_RATE / 1000u)
++#define CFG_TUD_AUDIO_FUNC_1_EP_IN_SZ_MAX    SMCPAD_AUDIO_PACKET
++#define CFG_TUD_AUDIO_FUNC_1_EP_IN_SW_BUF_SZ (4u * SMCPAD_AUDIO_PACKET)
++#define CFG_TUD_AUDIO_EP_IN_FLOW_CONTROL    0
++#endif
++
+ #define CFG_TUD_VENDOR              0
+ #define CFG_TUD_DFU                 0
+ 
+diff --git a/fw/smcpad/usb/usb_descriptors.c b/fw/smcpad/usb/usb_descriptors.c
+index 2abe370..c348387 100644
+--- a/fw/smcpad/usb/usb_descriptors.c
++++ b/fw/smcpad/usb/usb_descriptors.c
+@@ -8,7 +8,11 @@
+ 
+ /* pid.codes test VID/PID, for development only. */
+ #define USB_VID     0x1209
++#if SMCPAD_USB_AUDIO
++#define USB_PID     0x0003
++#else
+ #define USB_PID     0x0001
++#endif
+ 
+ static const tusb_desc_device_t desc_device = {
+     .bLength            = sizeof(tusb_desc_device_t),
+@@ -32,23 +36,60 @@ const uint8_t *tud_descriptor_device_cb(void)
+     return (const uint8_t *)&desc_device;
+ }
+ 
+-enum { ITF_CDC = 0, ITF_CDC_DATA, ITF_MIDI, ITF_MIDI_STREAMING, ITF_TOTAL };
++enum {
++    ITF_CDC = 0, ITF_CDC_DATA, ITF_MIDI, ITF_MIDI_STREAMING,
++#if SMCPAD_USB_AUDIO
++    ITF_AUDIO, ITF_AUDIO_STREAMING,
++#endif
++    ITF_TOTAL
++};
+ 
+-/* IN and OUT on different endpoint numbers: one number for both directions shares the
+- * controller's FIFO and DMA area, and IN packets then went out of the OUT side's buffer. */
++/* Keep the isochronous audio endpoint on a number without an OUT endpoint. */
+ #define EP_CDC_NOTIF    0x81
++#if SMCPAD_USB_AUDIO
++#define EP_CDC_OUT      0x01
++#else
+ #define EP_CDC_OUT      0x02
++#endif
+ #define EP_CDC_IN       0x83
+ #define EP_MIDI_OUT     0x04
+ #define EP_MIDI_IN      0x84
+-#define CONFIG_LEN      (TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN + TUD_MIDI_DESC_LEN)
++#if SMCPAD_USB_AUDIO
++#define AUDIO_IN 0x82
++#define TERMINAL_SYNTHESIZER 0x0713
++#define CLOCK_SYNC_TO_SOF 0x04
++#define AUDIO_CHANNELS_FRONT_STEREO 0x03u /* front left and front right */
++
++#define AUDIO_CONTROL_LEN (TUD_AUDIO20_DESC_CLK_SRC_LEN + TUD_AUDIO20_DESC_INPUT_TERM_LEN + TUD_AUDIO20_DESC_OUTPUT_TERM_LEN)
++#define AUDIO_LEN (TUD_AUDIO20_MIC_ONE_CH_DESC_LEN - TUD_AUDIO20_DESC_FEATURE_UNIT_LEN(1))
++#define AUDIO_DESCRIPTORS \
++    TUD_AUDIO20_DESC_IAD(ITF_AUDIO, 2, 6), \
++    TUD_AUDIO20_DESC_STD_AC(ITF_AUDIO, 0, 6), \
++    TUD_AUDIO20_DESC_CS_AC(0x0200, AUDIO20_FUNC_PRO_AUDIO, AUDIO_CONTROL_LEN, 0), \
++    TUD_AUDIO20_DESC_CLK_SRC(4, AUDIO20_CLOCK_SOURCE_ATT_INT_FIX_CLK | CLOCK_SYNC_TO_SOF, 5, 0, 0), \
++    TUD_AUDIO20_DESC_INPUT_TERM(1, TERMINAL_SYNTHESIZER, 0, 4, SMCPAD_AUDIO_CHANNELS, AUDIO_CHANNELS_FRONT_STEREO, 0, 0, 0), \
++    TUD_AUDIO20_DESC_OUTPUT_TERM(3, AUDIO_TERM_TYPE_USB_STREAMING, 0, 1, 4, 0, 0), \
++    TUD_AUDIO20_DESC_STD_AS_INT(ITF_AUDIO_STREAMING, 0, 0, 0), \
++    TUD_AUDIO20_DESC_STD_AS_INT(ITF_AUDIO_STREAMING, 1, 1, 0), \
++    TUD_AUDIO20_DESC_CS_AS_INT(3, 0, AUDIO20_FORMAT_TYPE_I, AUDIO20_DATA_FORMAT_TYPE_I_PCM, SMCPAD_AUDIO_CHANNELS, AUDIO_CHANNELS_FRONT_STEREO, 0), \
++    TUD_AUDIO20_DESC_TYPE_I_FORMAT(2, 16), \
++    TUD_AUDIO20_DESC_STD_AS_ISO_EP(AUDIO_IN, TUSB_XFER_ISOCHRONOUS | TUSB_ISO_EP_ATT_SYNCHRONOUS, SMCPAD_AUDIO_PACKET, 1), \
++    TUD_AUDIO20_DESC_CS_AS_ISO_EP(0, 0, 0, 0),
++#else
++#define AUDIO_LEN 0
++#define AUDIO_DESCRIPTORS
++#endif
++#define CONFIG_LEN      (TUD_CONFIG_DESC_LEN + TUD_CDC_DESC_LEN + TUD_MIDI_DESC_LEN + AUDIO_LEN)
+ 
+ static const uint8_t desc_config[] = {
+     TUD_CONFIG_DESCRIPTOR(1, ITF_TOTAL, 0, CONFIG_LEN, 0x00, 100),
+     TUD_CDC_DESCRIPTOR(ITF_CDC, 4, EP_CDC_NOTIF, 8, EP_CDC_OUT, EP_CDC_IN, 64),
+     TUD_MIDI_DESCRIPTOR(ITF_MIDI, 5, EP_MIDI_OUT, EP_MIDI_IN, 64),
++    AUDIO_DESCRIPTORS
+ };
+ 
++_Static_assert(sizeof(desc_config) == CONFIG_LEN, "USB configuration length");
++
+ const uint8_t *tud_descriptor_configuration_cb(uint8_t index)
+ {
+     (void)index;
+@@ -58,7 +99,12 @@ const uint8_t *tud_descriptor_configuration_cb(uint8_t index)
+ static const char *const strings[] = {
+     NULL,
+     "open_smc_pad",
+-#if SMC_MIXER
++#if SMC_MIXER && SMCPAD_USB_AUDIO
++    "SMC-Mixer Drone",
++    "SMC-MIXER-DRONE-01",
++    "SMC-Mixer console",
++    "SMC-Mixer MIDI",
++#elif SMC_MIXER
+     "SMC-Mixer open fw",
+     "0001",
+     "SMC-Mixer console",
+@@ -69,6 +115,9 @@ static const char *const strings[] = {
+     "SMC-PAD console",
+     "SMC-PAD MIDI",
+ #endif
++#if SMCPAD_USB_AUDIO
++    "USB audio",
++#endif
+ };
+ 
+ const uint16_t *tud_descriptor_string_cb(uint8_t index, uint16_t langid)
+diff --git a/host/dfu_flash.sh b/host/dfu_flash.sh
+index 92f0d99..a36c75e 100755
+--- a/host/dfu_flash.sh
++++ b/host/dfu_flash.sh
+@@ -26,7 +26,7 @@ else
+     IMAGE="${1:-$ROOT/work/flash/fw_area.bin}"
+ fi
+ DFU_ID=1209:0002                         # fw/boot/usb_desc.c
+-APP_NAME="SMC-PAD open fw"               # the application's USB product name
++APP_NAME="${APP_NAME:-SMC-PAD open fw}"               # the application's USB product name
+ 
+ die() { echo "!! $*" >&2; exit 1; }
+ command -v dfu-util >/dev/null || die "dfu-util not found (brew install dfu-util)"
+diff --git a/host/package_fw.sh b/host/package_fw.sh
+index 0ce40aa..43d0ec4 100755
+--- a/host/package_fw.sh
++++ b/host/package_fw.sh
+@@ -31,9 +31,9 @@ APP_DIR=0x9000
+ # own stock firmware, and its files go to work/flash/mixer/.
+ BOARD="${BOARD:-pad}"
+ case "$BOARD" in
+-    pad)   VM_BASE=0x71000; BOOT_OUT=fw/boot/out;       FLASH=work/flash;       TEMPLATE="" ;;
+-    mixer) VM_BASE=0x77000; BOOT_OUT=fw/boot/out-mixer; FLASH=work/flash/mixer
+-           TEMPLATE="--dump dumps/SMC-Mixer_013_area_decrypted.bin" ;;
++    pad)   VM_BASE=0x71000; BOOT_OUT=fw/boot/out;       FLASH=work/flash;       TEMPLATE=() ;;
++    mixer) VM_BASE=0x77000; BOOT_OUT=fw/boot/out-mixer; FLASH="${MIXER_FLASH_DIR:-work/flash/mixer}"
++           TEMPLATE=(--dump "${MIXER_STOCK_DUMP:-dumps/SMC-Mixer_013_area_decrypted.bin}") ;;
+     *)     echo "unknown BOARD=$BOARD (pad or mixer)" >&2; exit 2 ;;
+ esac
+ mkdir -p "$FLASH"
+@@ -46,24 +46,24 @@ case "$MODE" in
+         ;;
+     bootonly)
+         # just the bootloader's area (BOARD=mixer: for host/install_from_stock.py --board mixer)
+-        python3 host/jlimage.py build --app $BOOT_OUT/boot.bin --area-base 0x1000 $VM $TEMPLATE \
++        python3 host/jlimage.py build --app $BOOT_OUT/boot.bin --area-base 0x1000 $VM "${TEMPLATE[@]}" \
+             --out $FLASH/boot_area.bin --raw $FLASH/boot_area_raw.bin
+-        python3 host/bootpkg.py --board "$BOARD"   # $FLASH/boot_update.bin (DFU alt 2)
++        python3 host/bootpkg.py --board "$BOARD" "${TEMPLATE[@]}"   # $FLASH/boot_update.bin (DFU alt 2)
+         exit 0
+         ;;
+     mixerapp)
+         # the mixer firmware (BOARD=mixer SMCPAD_TINYUSB=1 TEXT_BASE=0x1E08120 fw/build.sh) as the
+         # application at 0x9000, for DFU alt 0
+         [ "$BOARD" = mixer ] || { echo "mixerapp: BOARD=mixer only" >&2; exit 2; }
+-        python3 host/jlimage.py build --app fw/smcpad/out/app.bin --area-base $APP_DIR $VM \
+-            $TEMPLATE --out $FLASH/mixer_area.bin
++        python3 host/jlimage.py build --app "${MIXER_APP_BIN:-fw/smcpad/out/app.bin}" --area-base $APP_DIR $VM \
++            "${TEMPLATE[@]}" --out "$FLASH/mixer_area.bin"
+         exit 0
+         ;;
+     probe)
+         # the mixer probe (fw/mixer_probe) as the application at 0x9000, for DFU alt 0
+         [ "$BOARD" = mixer ] || { echo "probe: BOARD=mixer only" >&2; exit 2; }
+         python3 host/jlimage.py build --app fw/mixer_probe/out/probe.bin --area-base $APP_DIR $VM \
+-            $TEMPLATE --out $FLASH/probe_area.bin
++            "${TEMPLATE[@]}" --out $FLASH/probe_area.bin
+         exit 0
+         ;;
+     boot)
+diff --git a/fw/smcpad/arduino/smcpad_a2dp.c b/fw/smcpad/arduino/smcpad_a2dp.c
+new file mode 100644
+index 0000000..7dd1990
+--- /dev/null
++++ b/fw/smcpad/arduino/smcpad_a2dp.c
+@@ -0,0 +1,612 @@
++#include "smcpad_usb_cfg.h"
++#include "smcpad_rt.h"
++
++#if SMCPAD_BT_AUDIO
++#include "app_config.h"
++#include "system/includes.h"
++#include "btstack/avctp_user.h"
++#include "btstack/bluetooth.h"
++#include "btstack/btstack_task.h"
++#include "sbc_enc.h"
++
++#include "smcpad_a2dp_resample.h"
++
++/* A queue of 256-byte slots leaves room for the Mixer engine and radio heap. */
++enum { MAX_PCM = 256, QUEUE_FRAMES = SMCPAD_A2DP_QUEUE_FRAMES, MAX_PACKET = 256 };
++/* Bitpool 48 (joint stereo, about 300 kbit/s at 44.1 kHz) makes 109-byte frames, six to the
++ * stack's 654-byte packets. At 53 (119 bytes) only five fit, the radio's send cadence fell
++ * behind real time and the queue overflowed. 35 was the previous, duller setting. */
++/* The stack can settle into asking for audio as soon as one frame is ready. Every packet then
++ * carries one frame, the queue never builds a cushion, and each radio hiccup is a gap the
++ * speaker plays as a click (about three a second on the Edifier). A full packet goes out only
++ * while RESERVE_FRAMES more stay queued behind it, unless the oldest frame has waited
++ * PACKET_WAIT_US. The queue then sits near 12 frames (35 ms), where the USB drift correction in
++ * smcpad_a2dp_resample.h also aims. Same fix as 12-step program's Pocket Drums. */
++enum { START_FRAMES = 4, SOURCE_BITPOOL = 48, PACKET_WAIT_US = 40000, RESERVE_FRAMES = 6 };
++enum { SPEAKER_STORE_KEY = 30, SPEAKER_RECORD = 0x4450, INQUIRY_LENGTH = 6 };
++typedef struct {
++    uint16_t tag;
++    uint8_t address[6];
++} SpeakerRecord;
++static const unsigned rates[] = {16000, 32000, 44100, 48000};
++static sbc_t codec;
++static void *codec_storage;
++static sbc_t requested;
++static volatile unsigned generation;
++static volatile bool stream_requested;
++static volatile bool ready;
++static volatile uint8_t last_status, last_hci;
++static volatile int last_status_value, last_hci_value;
++static volatile uint32_t pair_started;
++static volatile unsigned encoded, sent;
++static bool started;
++static volatile bool searching, found;
++static volatile bool acl_connected;
++static volatile bool resetting;
++static bool attempting;
++static bool speaker_stored;
++static volatile bool manual_pending;
++static uint16_t profile_timer;
++static uint32_t attempt_deadline, retry_at, search_deadline;
++static unsigned retry_delay;
++static volatile unsigned inquiry_responses;
++static uint8_t target[6], discovered[6], manual_address[6], attempted_address[6];
++static SpeakerRecord speaker;
++/* Bluetooth is off at power-up and the Bluetooth button switches it. Switched on, it searches
++ * afresh and tries the speakers it heard, strongest signal first, then the last one it played
++ * to (a speaker that already knows the mixer may not answer a search). The speaker it connects
++ * to is kept for this time on: a dropped link reconnects to it. Switched off, it disconnects
++ * cleanly, so the speaker is free for another source. */
++enum { MAX_CANDIDATES = 8, SEARCH_AGAIN_MS = 3000 };
++typedef struct {
++    uint8_t address[6];
++    int8_t rssi;
++} Candidate;
++static volatile bool enabled, off_pending;
++static bool auto_search, have_chosen, tried_saved;
++static uint8_t chosen[6];
++static Candidate candidates[MAX_CANDIDATES];
++static volatile unsigned candidate_count;
++static unsigned next_candidate;
++static unsigned page_attempts;
++static unsigned configured_generation;
++static unsigned rate, channels, pcm_size, pcm_used, phase;
++static uint32_t nominal_step;
++static int32_t clock_filter;
++static bool usb_clock;
++/* The last four input frames per channel, oldest first, for cubic interpolation. */
++static int16_t pcm[MAX_PCM], history[2][4];
++static uint8_t frames[QUEUE_FRAMES][MAX_PACKET];
++static uint32_t frame_times[QUEUE_FRAMES]; /* smcpad_micros() when each frame was queued */
++static volatile unsigned head, tail, frame_bytes;
++static volatile unsigned underruns, overruns;
++static volatile unsigned last_capacity, last_count, peak_depth;
++static volatile bool primed;
++
++void smcpad_a2dp_begin(void)
++{
++    extern void bt_pll_para(u32 osc, u32 sys, u8 low_power, u8 xosc);
++    extern void __set_sbc_cap_bitpool(u8 bitpool);
++    if (started) return;
++    started = true;
++    clk_set("sys", CONFIG_BT_NORMAL_HZ);
++    bt_pll_para(TCFG_CLOCK_OSC_HZ, clk_get("sys"), 0, 0);
++    __set_user_ctrl_conn_num(1);
++    __set_page_timeout_value(8000);
++    __set_super_timeout_value(8000);
++    __set_simple_pair_param(3, 0, 2);
++    __set_simple_pair_flag(1);
++    __set_sbc_cap_bitpool(SOURCE_BITPOOL);
++    btstack_init();
++}
++
++static bool address_valid(const uint8_t *address)
++{
++    unsigned set = 0, clear = 0;
++    for (unsigned i = 0; i < 6; ++i) {
++        set |= address[i];
++        clear |= address[i] ^ 0xff;
++    }
++    return set && clear;
++}
++
++static void connect_to(const uint8_t *address)
++{
++    memcpy(attempted_address, address, sizeof(attempted_address));
++    pair_started = smcpad_millis();
++    attempting = true;
++    attempt_deadline = pair_started + 9500;
++    ++page_attempts;
++    user_send_cmd_prepare(USER_CTRL_START_CONNEC_VIA_ADDR, sizeof(attempted_address), attempted_address);
++}
++
++static void schedule_retry(void)
++{
++    attempting = false;
++    retry_at = smcpad_millis() + retry_delay;
++    if (retry_delay < 4000) retry_delay *= 2;
++}
++
++static void remember_speaker(void)
++{
++    if (!address_valid(attempted_address)) return;
++    retry_delay = 1000;
++    if (speaker_stored && memcmp(speaker.address, attempted_address, 6) == 0) return;
++    speaker.tag = SPEAKER_RECORD;
++    memcpy(speaker.address, attempted_address, 6);
++    speaker_stored = smcpad_store_write(SPEAKER_STORE_KEY, &speaker, sizeof(speaker)) == sizeof(speaker);
++}
++
++static void start_search(bool automatic, uint32_t now)
++{
++    auto_search = automatic;
++    inquiry_responses = 0;
++    found = false;
++    if (automatic) {
++        candidate_count = 0;
++        next_candidate = 0;
++        tried_saved = false;
++    }
++    searching = true;
++    search_deadline = now + INQUIRY_LENGTH * 1280u + 1500u;
++    uint8_t duration = INQUIRY_LENGTH;
++    user_send_cmd_prepare(USER_CTRL_SEARCH_DEVICE, 1, &duration);
++}
++
++/* Strongest first; the inquiry handler only appends. */
++static void sort_candidates(void)
++{
++    for (unsigned i = 1; i < candidate_count; ++i)
++        for (unsigned j = i; j > 0 && candidates[j].rssi > candidates[j - 1].rssi; --j) {
++            const Candidate t = candidates[j];
++            candidates[j] = candidates[j - 1];
++            candidates[j - 1] = t;
++        }
++}
++
++static void switch_off(void)
++{
++    if (searching) {
++        searching = false;
++        user_send_cmd_prepare(USER_CTRL_INQUIRY_CANCEL, 0, NULL);
++    }
++    if (acl_connected || stream_requested || get_emitter_curr_channel_state() || hci_standard_connect_check()) {
++        __emitter_send_media_toggle(NULL, 0);
++        /* The SDK's transmitter disconnects with this (edr_emitter.c): the profiles and the
++         * link go; the stack stays up and can search and connect again. A plain HCI
++         * disconnect left the audio channel open. */
++        user_send_cmd_prepare(USER_CTRL_POWER_OFF, 0, NULL);
++    } else if (attempting) {
++        user_send_cmd_prepare(USER_CTRL_PAGE_CANCEL, 0, NULL);
++        user_send_cmd_prepare(USER_CTRL_CONNECTION_CANCEL, 0, NULL);
++    }
++    attempting = false;
++    have_chosen = false;
++}
++
++static void service_reconnect(void *unused)
++{
++    (void)unused;
++    if (resetting) return;
++    const uint32_t now = smcpad_millis();
++    if (off_pending) {
++        off_pending = false;
++        switch_off();
++        retry_at = now + 1000;
++        return;
++    }
++    if (!enabled) {
++        /* A link that outlived the disconnect gets asked again, once a second. */
++        if ((acl_connected || hci_standard_connect_check() || get_emitter_curr_channel_state()) &&
++            (int32_t)(now - retry_at) >= 0) {
++            user_send_cmd_prepare(USER_CTRL_POWER_OFF, 0, NULL);
++            retry_at = now + 1000;
++        }
++        return;
++    }
++    if (searching) {
++        if ((int32_t)(now - search_deadline) >= 0) {
++            searching = false;
++            user_send_cmd_prepare(USER_CTRL_INQUIRY_CANCEL, 0, NULL);
++            if (auto_search) {
++                sort_candidates();
++                retry_at = now;
++            } else {
++                schedule_retry();
++            }
++        }
++        return;
++    }
++    if (attempting) {
++        if ((int32_t)(now - attempt_deadline) >= 0) {
++            user_send_cmd_prepare(acl_connected ? USER_CTRL_DISCONNECTION_HCI : USER_CTRL_PAGE_CANCEL, 0, NULL);
++            if (!acl_connected) user_send_cmd_prepare(USER_CTRL_CONNECTION_CANCEL, 0, NULL);
++            schedule_retry();
++        }
++        return;
++    }
++    if (acl_connected || stream_requested || hci_standard_connect_check()) return;
++    if (manual_pending) {
++        local_irq_disable();
++        memcpy(target, manual_address, 6);
++        manual_pending = false;
++        local_irq_enable();
++        /* The console's pair: that speaker and no other, until Bluetooth is switched off. */
++        memcpy(chosen, target, 6);
++        have_chosen = true;
++        start_search(false, now);
++        return;
++    }
++    if ((int32_t)(now - retry_at) < 0) return;
++    if (have_chosen) {
++        connect_to(chosen);
++    } else if (!auto_search) {
++        start_search(true, now);
++    } else if (next_candidate < candidate_count) {
++        connect_to(candidates[next_candidate++].address);
++    } else if (!tried_saved && speaker.tag == SPEAKER_RECORD) {
++        tried_saved = true;
++        connect_to(speaker.address);
++    } else {
++        /* Everyone heard was tried: listen again shortly. */
++        auto_search = false;
++        retry_at = now + SEARCH_AGAIN_MS;
++    }
++}
++
++void smcpad_a2dp_enable(int on)
++{
++    local_irq_disable();
++    if (on && !enabled) {
++        enabled = true;
++        off_pending = false;
++        have_chosen = false;
++        candidate_count = 0;
++        next_candidate = 0;
++        tried_saved = false;
++        auto_search = false;
++        inquiry_responses = 0;
++        retry_delay = 1000;
++        retry_at = smcpad_millis();
++    } else if (!on && enabled) {
++        enabled = false;
++        off_pending = true;
++    }
++    local_irq_enable();
++}
++
++int smcpad_a2dp_enabled(void)
++{
++    return enabled;
++}
++
++/* The speakers the last search heard, strongest first once it ended; 0 past the end. */
++int smcpad_a2dp_candidate(unsigned index, uint8_t *address, int *rssi)
++{
++    if (index >= candidate_count) return 0;
++    memcpy(address, candidates[index].address, 6);
++    *rssi = candidates[index].rssi;
++    return 1;
++}
++
++static void inquiry_result(char *name, u8 name_len, u8 *address, u32 dev_class, char rssi)
++{
++    (void)name;
++    (void)name_len;
++    if (!searching) return;
++    ++inquiry_responses;
++    if (auto_search) {
++        /* Audio/video devices (major class 4), or anything offering audio rendering. */
++        const bool audio = ((dev_class >> 8) & 0x1f) == 4 || (dev_class & ((1u << 21) | (1u << 18)));
++        if (!audio || !address_valid(address)) return;
++        for (unsigned i = 0; i < candidate_count; ++i)
++            if (memcmp(candidates[i].address, address, 6) == 0) return;
++        if (candidate_count < MAX_CANDIDATES) {
++            memcpy(candidates[candidate_count].address, address, 6);
++            candidates[candidate_count].rssi = (int8_t)rssi;
++            ++candidate_count;
++        }
++        return;
++    }
++    bool reverse_match = true;
++    for (unsigned i = 0; i < 6; ++i) reverse_match &= address[i] == target[5 - i];
++    if (memcmp(target, address, 6) == 0 || reverse_match) {
++        memcpy(discovered, address, 6);
++        found = true;
++    }
++}
++
++static void open_audio_profile(void *unused)
++{
++    (void)unused;
++    profile_timer = 0;
++    if (!resetting && acl_connected && !(get_emitter_curr_channel_state() & A2DP_SRC_CH)) {
++        user_emitter_cmd_prepare(USER_CTRL_CONN_A2DP, 0, NULL);
++    }
++}
++
++int smcpad_a2dp_connect(uint8_t *address)
++{
++    if (!ready || resetting || stream_requested || !address_valid(address)) return 0;
++    smcpad_a2dp_enable(1);
++    local_irq_disable();
++    memcpy(manual_address, address, 6);
++    manual_pending = true;
++    local_irq_enable();
++    return 1;
++}
++
++int smcpad_a2dp_prepare_reset(void)
++{
++    if (resetting) return !acl_connected && !hci_standard_connect_check();
++    resetting = true;
++    if (!ready) return 1;
++    if (acl_connected || stream_requested || get_emitter_curr_channel_state()) {
++        __emitter_send_media_toggle(NULL, 0);
++        // This is the SDK transmitter's shutdown command, including the ACL link.
++        user_send_cmd_prepare(USER_CTRL_POWER_OFF, 0, NULL);
++        const uint32_t started_at = smcpad_millis();
++        do {
++            os_time_dly(1);
++        } while ((acl_connected || hci_standard_connect_check()) && smcpad_millis() - started_at < 1500);
++        if (acl_connected || hci_standard_connect_check()) return 0;
++        os_time_dly(10);
++    } else if (searching) {
++        user_send_cmd_prepare(USER_CTRL_INQUIRY_CANCEL, 0, NULL);
++    } else if (attempting) {
++        user_send_cmd_prepare(USER_CTRL_PAGE_CANCEL, 0, NULL);
++        user_send_cmd_prepare(USER_CTRL_CONNECTION_CANCEL, 0, NULL);
++    }
++    return 1;
++}
++
++void smcpad_a2dp_status(struct bt_event *event)
++{
++    last_status = event->event;
++    last_status_value = event->value;
++    if (event->event == BT_STATUS_INIT_OK) {
++        extern void bredr_bulk_change(u8 mode);
++        bredr_bulk_change(0);
++        __set_emitter_enable_flag(1);
++        a2dp_source_init(NULL, 0, 1);
++        inquiry_result_handle_register(inquiry_result);
++        user_send_cmd_prepare(USER_CTRL_WRITE_SCAN_DISABLE, 0, NULL);
++        user_send_cmd_prepare(USER_CTRL_WRITE_CONN_DISABLE, 0, NULL);
++        retry_delay = 1000;
++        retry_at = smcpad_millis();
++        bd_addr_t saved;
++        speaker_stored = smcpad_store_read(SPEAKER_STORE_KEY, &speaker, sizeof(speaker)) == sizeof(speaker) &&
++                         speaker.tag == SPEAKER_RECORD && address_valid(speaker.address);
++        if (!speaker_stored) {
++            speaker.tag = 0;
++            if (restore_remote_device_info_profile(&saved, 1, get_remote_dev_info_index(), REMOTE_SINK) && address_valid(saved)) {
++                speaker.tag = SPEAKER_RECORD;
++                memcpy(speaker.address, saved, 6);
++            }
++        }
++        ready = true;
++        /* Off until the Bluetooth button: nothing is paged or searched at power-up. */
++        sys_timer_add(NULL, service_reconnect, 200);
++        service_reconnect(NULL);
++    } else if (event->event == BT_STATUS_CONN_A2DP_CH && !resetting) {
++        attempting = false;
++        if (!enabled) {
++            off_pending = true;
++            return;
++        }
++        remember_speaker();
++        memcpy(chosen, attempted_address, 6);
++        have_chosen = true;
++        __emitter_send_media_toggle(NULL, 1);
++    } else if (event->event == BT_STATUS_ENCRY_COMPLETE && !resetting && !profile_timer) {
++        profile_timer = sys_timeout_add(NULL, open_audio_profile, 250);
++    }
++}
++
++void smcpad_a2dp_hci(struct bt_event *event)
++{
++    last_hci = event->event;
++    last_hci_value = event->value;
++    if (event->event == HCI_EVENT_INQUIRY_COMPLETE && searching) {
++        searching = false;
++        if (resetting || !enabled) {
++        } else if (auto_search) {
++            sort_candidates();
++            retry_at = smcpad_millis();
++        } else {
++            memcpy(chosen, found ? discovered : target, 6);
++            connect_to(chosen);
++        }
++    }
++    if (event->event == HCI_EVENT_CONNECTION_COMPLETE) {
++        acl_connected = event->value == 0;
++        if (acl_connected) attempt_deadline = smcpad_millis() + 6500;
++        else schedule_retry();
++    } else if (event->event == HCI_EVENT_DISCONNECTION_COMPLETE) {
++        acl_connected = false;
++        schedule_retry();
++        if (profile_timer) {
++            sys_timeout_del(profile_timer);
++            profile_timer = 0;
++        }
++    }
++    if (event->event == HCI_EVENT_PIN_CODE_REQUEST || event->event == HCI_EVENT_USER_CONFIRMATION_REQUEST) {
++        uint8_t accept = enabled && !resetting && pair_started && smcpad_millis() - pair_started < 20000;
++        user_send_cmd_prepare(USER_CTRL_PAIR, 1, &accept);
++    }
++}
++
++void smcpad_a2dp_stats(uint32_t *values)
++{
++    values[0] = ready;
++    values[1] = last_status;
++    values[2] = last_hci;
++    values[3] = stream_requested ? rate : 0;
++    values[4] = encoded;
++    values[5] = sent;
++    values[6] = last_status_value;
++    values[7] = last_hci_value;
++    values[8] = ready ? get_emitter_curr_channel_state() : 0;
++    values[9] = ready ? hci_standard_connect_check() : 0;
++    values[10] = inquiry_responses;
++    values[11] = found;
++    values[12] = speaker_stored | (enabled ? 2u : 0u) | (candidate_count << 2);
++    values[13] = page_attempts;
++    values[14] = codec.mode;
++    values[15] = codec.bitpool;
++    values[16] = underruns;
++    values[17] = overruns;
++    values[18] = last_capacity;
++    values[19] = last_count;
++    values[20] = peak_depth;
++    values[21] = frame_bytes;
++    peak_depth = 0;
++}
++
++int a2dp_sbc_encoder_init(void *parameters)
++{
++    local_irq_disable();
++    if (parameters) memcpy(&requested, parameters, sizeof(requested));
++    stream_requested = parameters != NULL;
++    ++generation;
++    head = tail = frame_bytes = 0;
++    primed = false;
++    local_irq_enable();
++    return 0;
++}
++
++int a2dp_sbc_encoder_get_data(u8 *packet, u16 capacity, int *frame_size)
++{
++    const unsigned size = frame_bytes;
++    unsigned read = tail;
++    const unsigned available = head - read;
++    if (!size) return 0;
++    if (!primed) {
++        if (available < START_FRAMES) return 0;
++        primed = true;
++    } else if (!available) {
++        ++underruns;
++        primed = false;
++        return 0;
++    }
++    unsigned count = capacity / size;
++    if (count > available) count = available;
++    if (available < count + RESERVE_FRAMES &&
++        smcpad_micros() - frame_times[read % QUEUE_FRAMES] < PACKET_WAIT_US) return 0;
++    last_capacity = capacity;
++    last_count = count;
++    *frame_size = size;
++    for (unsigned i = 0; i < count; ++i, ++read)
++        memcpy(packet + i * size, frames[read % QUEUE_FRAMES], size);
++    tail = read;
++    sent += count;
++    return count * size;
++}
++
++int smcpad_a2dp_queued(void)
++{
++    return (int)(head - tail);
++}
++
++int smcpad_a2dp_active(void)
++{
++    return stream_requested;
++}
++
++static void configure_encoder(void)
++{
++    sbc_t config;
++    local_irq_disable();
++    const unsigned version = generation;
++    const bool active = stream_requested;
++    config = requested;
++    local_irq_enable();
++
++    configured_generation = version;
++    rate = pcm_used = phase = 0;
++    clock_filter = 0;
++    memset(history, 0, sizeof(history));
++    if (!active || config.frequency > SBC_FREQ_48000 || config.mode > SBC_MODE_JOINT_STEREO ||
++        config.blocks > SBC_BLK_16 || config.subbands > SBC_SB_8) return;
++    if (!codec_storage) codec_storage = malloc(sbc_enc_query());
++    if (!codec_storage) return;
++    memset(&codec, 0, sizeof(codec));
++    if (sbc_init(&codec, 0, codec_storage)) return;
++    codec.frequency = config.frequency;
++    codec.blocks = config.blocks;
++    codec.subbands = config.subbands;
++    codec.mode = config.mode;
++    codec.allocation = config.allocation;
++    codec.endian = SBC_LE;
++    codec.bitpool = config.bitpool;
++    rate = rates[config.frequency];
++    nominal_step = a2dp_nominal_step(rate);
++    channels = config.mode == SBC_MODE_MONO ? 1 : 2;
++    pcm_size = (config.subbands == SBC_SB_8 ? 8 : 4) * (4u + 4u * config.blocks) * channels;
++}
++
++static void encode_frame(void)
++{
++    const unsigned write = head;
++    if (write - tail >= QUEUE_FRAMES) {
++        ++overruns;
++        return;
++    }
++    unsigned written = 0;
++    sbc_encode(&codec, pcm, pcm_size * sizeof(*pcm),
++               frames[write % QUEUE_FRAMES], MAX_PACKET, &written);
++    if (!written || written > MAX_PACKET) return;
++    local_irq_disable();
++    if (configured_generation == generation) {
++        frame_bytes = written;
++        frame_times[write % QUEUE_FRAMES] = smcpad_micros();
++        head = write + 1;
++        ++encoded;
++        if (head - tail > peak_depth) peak_depth = head - tail;
++    }
++    const bool resume = head - tail >= 5;
++    local_irq_enable();
++    if (resume) user_send_cmd_prepare(USER_CTRL_CMD_RESUME_STACK, 0, NULL);
++}
++
++void smcpad_a2dp_follow_usb(int enabled)
++{
++    if (usb_clock == (enabled != 0)) return;
++    usb_clock = enabled != 0;
++    clock_filter = 0;
++}
++
++void smcpad_a2dp_write(const int16_t *samples, uint32_t count)
++{
++    if (configured_generation != generation) configure_encoder();
++    if (!rate) return;
++    const uint32_t step = usb_clock
++        ? a2dp_clock_step(nominal_step, &clock_filter, smcpad_a2dp_queued())
++        : nominal_step;
++    for (unsigned i = 0; i < count; ++i) {
++        for (unsigned c = 0; c < 2; ++c) {
++            int16_t *h = history[c];
++            h[0] = h[1];
++            h[1] = h[2];
++            h[2] = h[3];
++            h[3] = samples[2 * i + c];
++        }
++        while (phase < A2DP_PHASE_ONE) {
++            const int16_t left = a2dp_cubic(history[0], phase);
++            const int16_t right = a2dp_cubic(history[1], phase);
++            if (channels == 2) {
++                pcm[pcm_used++] = left;
++                pcm[pcm_used++] = right;
++            } else {
++                pcm[pcm_used++] = (int16_t)(((int32_t)left + right) >> 1);
++            }
++            if (pcm_used == pcm_size) {
++                encode_frame();
++                pcm_used = 0;
++            }
++            phase += step;
++        }
++        phase -= A2DP_PHASE_ONE;
++    }
++}
++#endif
+diff --git a/fw/smcpad/arduino/smcpad_a2dp_resample.h b/fw/smcpad/arduino/smcpad_a2dp_resample.h
+new file mode 100644
+index 0000000..3fff0a1
+--- /dev/null
++++ b/fw/smcpad/arduino/smcpad_a2dp_resample.h
+@@ -0,0 +1,36 @@
++#ifndef SMCPAD_A2DP_RESAMPLE_H
++#define SMCPAD_A2DP_RESAMPLE_H
++
++#include <stdint.h>
++
++enum { A2DP_PHASE_ONE = 65536, A2DP_PCM_RATE = 24000 };
++
++static inline uint32_t a2dp_nominal_step(unsigned output_rate)
++{
++    return (A2DP_PCM_RATE * (uint32_t)A2DP_PHASE_ONE + output_rate / 2u) / output_rate;
++}
++
++static inline uint32_t a2dp_clock_step(uint32_t nominal, int32_t *filtered_q12, int depth)
++{
++    /* Positive correction produces fewer frames per input block when USB is the
++     * master. Average away the radio's packet-sized jumps in queue depth. */
++    int32_t target = (depth - 12) * 18;
++    if (target > 132) target = 132;
++    if (target < -132) target = -132;
++    *filtered_q12 += target - (*filtered_q12 >> 7);
++    return nominal + (uint32_t)(((int32_t)nominal * (*filtered_q12 >> 7)) >> 12);
++}
++
++static inline __attribute__((always_inline)) int16_t a2dp_cubic(const int16_t h[4], uint32_t phase)
++{
++    const int32_t t = phase >> 5;
++    const int32_t c1 = h[2] - h[0];
++    const int32_t c2 = 2 * h[0] - 5 * h[1] + 4 * h[2] - h[3];
++    const int32_t c3 = h[3] - h[0] + 3 * (h[1] - h[2]);
++    int32_t v = c2 + ((t * c3) >> 11);
++    v = c1 + ((t * v) >> 11);
++    v = h[1] + (((t * v) >> 11) >> 1);
++    return v < -32768 ? -32768 : v > 32767 ? 32767 : (int16_t)v;
++}
++
++#endif

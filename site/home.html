@@ -1,0 +1,103 @@
+<div class="hero">
+  <p class="eyebrow">Firmware for M-VAVE SMC-Mixer</p>
+  <h1>Two worlds in one field</h1>
+  <p>Dueler turns the SMC-Mixer into an instrument that makes its own sound: eight drones that feed each other,
+    or four drones dwelling with four electroacoustic circuits that discharge, set each other off and trip when
+    they overload. No clock, no pattern: whatever rhythm you hear is coincidental. In stereo, to a Bluetooth
+    speaker or over USB.</p>
+  <p class="sub">Push a fader and a loop starts to sing. Hold Right and the whole patch metamorphoses.</p>
+  <div class="cta">
+    <a class="btn primary" href="install.html">Install via browser</a>
+    <a class="btn" href="tutorial.html">First drone</a>
+    <a class="btn" href="manual.html">Read manual</a>
+  </div>
+</div>
+
+<section class="demo" id="demo" aria-label="Demos">
+  <div class="demo-head">
+    <p class="demo-title">Demos</p>
+    <p class="demo-state">Rendered by the firmware's own code</p>
+  </div>
+  <canvas class="demo-scope" aria-hidden="true"></canvas>
+  <ol class="demo-list">
+    <li data-src="assets/demo/drone-beating.mp3">
+      <button class="demo-play" type="button" aria-label="Play Beating" aria-pressed="false">
+        <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
+        <svg class="i-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11"/></svg>
+      </button>
+      <span class="demo-name">Beating<small>drone path: eight strips, then a metamorphosis</small></span>
+      <span class="demo-bpm">0:20</span>
+    </li>
+    <li data-src="assets/demo/drone-throat.mp3">
+      <button class="demo-play" type="button" aria-label="Play Throat" aria-pressed="false">
+        <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
+        <svg class="i-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11"/></svg>
+      </button>
+      <span class="demo-name">Throat<small>drone path: low tones through sharp formants, then a metamorphosis</small></span>
+      <span class="demo-bpm">0:20</span>
+    </li>
+    <li data-src="assets/demo/mixed-choir-metal.mp3">
+      <button class="demo-play" type="button" aria-label="Play Choir and metal" aria-pressed="false">
+        <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
+        <svg class="i-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11"/></svg>
+      </button>
+      <span class="demo-name">Choir and metal<small>mixed path: a just-intonation choir, struck metal ringing in sympathy</small></span>
+      <span class="demo-bpm">0:15</span>
+    </li>
+    <li data-src="assets/demo/mixed-sub-feedback.mp3">
+      <button class="demo-play" type="button" aria-label="Play Sub and feedback" aria-pressed="false">
+        <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
+        <svg class="i-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11"/></svg>
+      </button>
+      <span class="demo-name">Sub and feedback<small>mixed path: low drones, no-input loops tripping as they overload</small></span>
+      <span class="demo-bpm">0:15</span>
+    </li>
+    <li data-src="assets/demo/mixed-tape-sparks.mp3">
+      <button class="demo-play" type="button" aria-label="Play Tape and sparks" aria-pressed="false">
+        <svg class="i-play" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.5v13l11-6.5z"/></svg>
+        <svg class="i-stop" viewBox="0 0 24 24" aria-hidden="true"><rect x="6.5" y="6.5" width="11" height="11"/></svg>
+      </button>
+      <span class="demo-name">Tape and sparks<small>mixed path: worn-tape chords, crackles setting each other off</small></span>
+      <span class="demo-bpm">0:15</span>
+    </li>
+  </ol>
+</section>
+
+<h2 id="paths">Two paths</h2>
+<p>The <b>drone path</b> plays eight drone strips. The <b>mixed path</b> keeps drones on strips 1–4 and puts circuits
+  on strips 5–8: two kinds of sound in one field, each with its own recipes, listening to each other. Shift +
+  Right switches between them, and each comes back to what it was playing.</p>
+<!-- STRIPMAP -->
+
+<h2 id="what">What it does</h2>
+<dl class="features">
+  <dt>Drones</dt>
+  <dd>Each strip is an oscillator exciting a resonant delay loop, fed by its neighbours. One fader sets level,
+    loop gain and send together: low a tone, higher a resonance, near the top a loop that sings on its own.</dd>
+  <dt>19 recipes</dt>
+  <dd>Just-intonation choirs, bells, beating unisons, wind, sub, organ, other divisions of the octave, throat
+    singing, and a wild side: rust, swarm, shortwave, grind, howl, circuit-bent and worn tape.</dd>
+  <dt>Circuits</dt>
+  <dd>No clock and no pattern. Each runs on a store of charge, discharges when it likes, is set off by sudden
+    bursts from the others, feeds on what it hears like a no-input mixer, and trips when it overloads. Eight
+    recipes: sparks, drops, metal, breath, motors, feedback, earth, glass.</dd>
+  <dt>Metamorphosis</dt>
+  <dd>Hold Right and the drones glide into a new patch over 8 seconds, without silence.</dd>
+  <dt>39 scales</dt>
+  <dd>Every patch draws a root and a scale. Seven buttons are a keyboard in it, moving the drones voice by
+    voice, like a choir changing chord.</dd>
+  <dt>Master stage</dt>
+  <dd>A plate reverb after Clouds and Rings, a resonant DJ filter, and a volume that drives into warm
+    saturation.</dd>
+  <dt>Recorder</dt>
+  <dd>Records what your hands do, faders, knobs, keys and buttons, and plays it back in a loop.</dd>
+  <dt>Sessions</dt>
+  <dd>Eight per path, kept through power-offs and updates.</dd>
+  <dt>Audio out</dt>
+  <dd>Stereo over Bluetooth, finding a speaker by itself, and stereo over USB at 24 kHz.</dd>
+</dl>
+
+<h2 id="get">Getting it</h2>
+<p>Dueler is free software (GPL-3.0). You need an M-VAVE SMC-Mixer, a USB cable that carries data, and desktop
+  Chrome, Edge or Opera: the <a href="install.html">installer</a> runs in the browser. No extra hardware, from
+  M-VAVE's own firmware. Source on <a href="https://github.com/nzimas/dueler">GitHub</a>.</p>

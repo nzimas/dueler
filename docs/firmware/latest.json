@@ -1,0 +1,17 @@
+{
+  "version": "15",
+  "files": {
+    "app": {
+      "file": "dueler.bin",
+      "sha256": "942203a5bfa1c931fc9c1c6c30347e4bff573310e78234523948933b78e2db01"
+    },
+    "install": {
+      "file": "install.bin",
+      "sha256": "ed458f61a4007cb30c065dbf3c91e66ae24a8d932b17bb4c9e71ea7470d3e128"
+    },
+    "boot": {
+      "file": "boot_area.bin",
+      "sha256": "d6e39732d551aa90a28d71ba0612c411d6cace89601bb45a2b4c1dc47ed4b200"
+    }
+  }
+}

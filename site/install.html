@@ -1,0 +1,76 @@
+<h1>Install Dueler</h1>
+<p class="lead">You need desktop Chrome, Edge or Opera, and a USB cable that carries data.</p>
+
+<div class="warn">
+  <p><b>Unofficial firmware.</b> Not made or supported by M-VAVE. It replaces the Mixer's firmware, M-VAVE's is not
+    kept, and it may void your warranty. At your own risk: <a href="https://github.com/nzimas/dueler#disclaimer">disclaimer</a>.</p>
+</div>
+
+<ol class="wizard" aria-live="polite">
+  <li class="wstep" id="s1">
+    <h2><span class="num">1</span><span class="title">Connect</span><span class="sum"></span></h2>
+    <div class="wbody">
+      <p>Plug the SMC-Mixer into this computer and switch it on. Close other MIDI apps. The same steps install
+        Dueler over M-VAVE's firmware and update it later; an update keeps your settings and sessions.</p>
+      <label class="check"><input type="checkbox" id="agree"><span>I accept the risk.</span></label>
+      <button class="btn primary" id="connect" disabled>Find my Mixer</button>
+      <p class="msg"></p>
+    </div>
+  </li>
+  <li class="wstep" id="s2">
+    <h2><span class="num">2</span><span class="title">Prepare</span><span class="sum"></span></h2>
+    <div class="wbody">
+      <p class="what"></p>
+      <button class="btn primary" id="prepare">Start</button>
+      <div class="bar" hidden><div></div></div>
+      <p class="msg"></p>
+    </div>
+  </li>
+  <li class="wstep" id="s3">
+    <h2><span class="num">3</span><span class="title">Restart</span><span class="sum"></span></h2>
+    <div class="wbody">
+      <ol class="replug">
+        <li>Switch the Mixer <b>off</b>.</li>
+        <li><b>Unplug</b> the cable. Wait 3 seconds.</li>
+        <li>Plug it back in. Switch it <b>on</b>. Its lights stay dark.</li>
+      </ol>
+      <button class="btn primary" id="continue">Continue</button>
+      <p class="hint">Pick <b>SMC-Mixer bootloader</b> in the list.</p>
+      <p class="msg"></p>
+    </div>
+  </li>
+  <li class="wstep" id="s4">
+    <h2><span class="num">4</span><span class="title">Install</span><span class="sum"></span></h2>
+    <div class="wbody">
+      <button class="btn primary" id="write">Install</button>
+      <p class="hint">Pick <b>SMC-Mixer bootloader</b> in the list.</p>
+      <div class="bar" hidden><div></div></div>
+      <p class="msg"></p>
+    </div>
+  </li>
+  <li class="wstep" id="s5">
+    <h2><span class="num">✓</span><span class="title">Done</span><span class="sum"></span></h2>
+    <div class="wbody">
+      <p>Your Mixer runs Dueler. Pull the faders down, press Play, and bring them up.</p>
+      <div class="cta">
+        <a class="btn primary" href="tutorial.html">First drone</a>
+        <a class="btn" href="manual.html">Manual</a>
+      </div>
+    </div>
+  </li>
+</ol>
+
+<p class="note" id="fw"></p>
+
+<h2>If it stops</h2>
+<p>Reload this page and start again. Before step 3, M-VAVE's firmware still starts as before. After step 3, the
+  Mixer waits with dark lights until the install is finished; Find my Mixer picks it up there.</p>
+<p>A Mixer that runs Dueler can also be put into update mode by hand: hold <b>Shift</b>, <b>Bluetooth</b> and
+  <b>Play</b> together for 2 seconds. Its lights go dark; then Find my Mixer.</p>
+
+<h2>On Linux</h2>
+<p>So that the browser may reach the bootloader, add a udev rule once, then unplug and replug the Mixer:</p>
+<pre><code>echo 'SUBSYSTEM=="usb", ATTRS{idVendor}=="1209", ATTRS{idProduct}=="0002", TAG+="uaccess"' |
+    sudo tee /etc/udev/rules.d/50-smc-mixer-dfu.rules &amp;&amp; sudo udevadm control --reload</code></pre>
+
+<script src="js/donate-nudge.js" defer data-for="#connect" data-name="Dueler"></script>

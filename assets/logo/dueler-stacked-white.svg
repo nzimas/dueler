@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 186 217" width="186" height="217">
+<clipPath id="s-r"><path d="M158.80 13.50 A81.00 61.50 0 0 0 158.80 136.50 Z"/></clipPath>
+<path d="M26.80 13.50 A81.00 61.50 0 0 1 26.80 136.50 Z" fill="#ffffff" clip-path="url(#s-r)"/>
+<path d="M26.80 13.50 A81.00 61.50 0 0 1 26.80 136.50 Z" fill="none" stroke="#ffffff" stroke-width="4.80" stroke-linejoin="miter"/>
+<path d="M158.80 13.50 A81.00 61.50 0 0 0 158.80 136.50 Z" fill="none" stroke="#ffffff" stroke-width="4.80" stroke-linejoin="miter" stroke-dasharray="22.50 3.60 4.50 8.25 11.25 3.60 2.40 10.50 28.50 3.60 6.75 6.00 15.00 4.50 3.00 9.00 9.00 3.60"/>
+<path transform="translate(2.00 182.00) scale(1.600)" d="M1 1 L6.5 1 A7.5 9 0 0 1 6.5 19 L1 19 Z" fill="none" stroke="#ffffff" stroke-width="1.90" stroke-linecap="butt" stroke-linejoin="miter"/>
+<path transform="translate(37.20 182.00) scale(1.600)" d="M1 0 L1 11.5 A6.25 7.5 0 0 0 13.5 11.5 L13.5 0" fill="none" stroke="#ffffff" stroke-width="1.90" stroke-linecap="butt" stroke-linejoin="miter"/>
+<path transform="translate(72.40 182.00) scale(1.600)" d="M11.5 1 L1 1 L1 19 L11.5 19 M1 10 L9.5 10" fill="none" stroke="#ffffff" stroke-width="1.90" stroke-linecap="butt" stroke-linejoin="miter"/>
+<path transform="translate(102.80 182.00) scale(1.600)" d="M1 0 L1 19 L11 19" fill="none" stroke="#ffffff" stroke-width="1.90" stroke-linecap="butt" stroke-linejoin="miter"/>
+<path transform="translate(132.40 182.00) scale(1.600)" d="M11.5 1 L1 1 L1 19 L11.5 19 M1 10 L9.5 10" fill="none" stroke="#ffffff" stroke-width="1.90" stroke-linecap="butt" stroke-linejoin="miter"/>
+<path transform="translate(162.80 182.00) scale(1.600)" d="M1 20 L1 1 L6.5 1 A5 5 0 0 1 6.5 11 L1 11 M6 11 L12.5 20" fill="none" stroke="#ffffff" stroke-width="1.90" stroke-linecap="butt" stroke-linejoin="miter"/>
+</svg>

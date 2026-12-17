@@ -1,0 +1,9 @@
+# Build output: the platform checkout and the images before they are copied to docs/firmware/
+build/
+*.log
+.DS_Store
+.claude/
+docs/_preview/
+# Never: flash dumps or vendor firmware
+*.fwsc
+dumps/
