@@ -687,7 +687,7 @@ index 2b98534..2385cac 100644
  #define CFG_TUD_DFU                 0
  
 diff --git a/fw/smcpad/usb/usb_descriptors.c b/fw/smcpad/usb/usb_descriptors.c
-index 2abe370..c348387 100644
+index 2abe370..8c4083d 100644
 --- a/fw/smcpad/usb/usb_descriptors.c
 +++ b/fw/smcpad/usb/usb_descriptors.c
 @@ -8,7 +8,11 @@
@@ -702,16 +702,18 @@ index 2abe370..c348387 100644
  
  static const tusb_desc_device_t desc_device = {
      .bLength            = sizeof(tusb_desc_device_t),
-@@ -32,23 +36,60 @@ const uint8_t *tud_descriptor_device_cb(void)
+@@ -32,23 +36,62 @@ const uint8_t *tud_descriptor_device_cb(void)
      return (const uint8_t *)&desc_device;
  }
  
 -enum { ITF_CDC = 0, ITF_CDC_DATA, ITF_MIDI, ITF_MIDI_STREAMING, ITF_TOTAL };
++/* Audio first: MIDI has an Audio Control interface of its own, and older Linux kernels (4.9, the
++ * TRIMUI Brick) look for the stream's clock and terminals only in the first one they meet. */
 +enum {
-+    ITF_CDC = 0, ITF_CDC_DATA, ITF_MIDI, ITF_MIDI_STREAMING,
 +#if SMCPAD_USB_AUDIO
 +    ITF_AUDIO, ITF_AUDIO_STREAMING,
 +#endif
++    ITF_CDC, ITF_CDC_DATA, ITF_MIDI, ITF_MIDI_STREAMING,
 +    ITF_TOTAL
 +};
  
@@ -757,9 +759,9 @@ index 2abe370..c348387 100644
  
  static const uint8_t desc_config[] = {
      TUD_CONFIG_DESCRIPTOR(1, ITF_TOTAL, 0, CONFIG_LEN, 0x00, 100),
++    AUDIO_DESCRIPTORS
      TUD_CDC_DESCRIPTOR(ITF_CDC, 4, EP_CDC_NOTIF, 8, EP_CDC_OUT, EP_CDC_IN, 64),
      TUD_MIDI_DESCRIPTOR(ITF_MIDI, 5, EP_MIDI_OUT, EP_MIDI_IN, 64),
-+    AUDIO_DESCRIPTORS
  };
  
 +_Static_assert(sizeof(desc_config) == CONFIG_LEN, "USB configuration length");
@@ -767,25 +769,28 @@ index 2abe370..c348387 100644
  const uint8_t *tud_descriptor_configuration_cb(uint8_t index)
  {
      (void)index;
-@@ -58,7 +99,12 @@ const uint8_t *tud_descriptor_configuration_cb(uint8_t index)
+@@ -58,7 +101,13 @@ const uint8_t *tud_descriptor_configuration_cb(uint8_t index)
  static const char *const strings[] = {
      NULL,
      "open_smc_pad",
 -#if SMC_MIXER
 +#if SMC_MIXER && SMCPAD_USB_AUDIO
-+    "SMC-Mixer Drone",
-+    "SMC-MIXER-DRONE-01",
-+    "SMC-Mixer console",
-+    "SMC-Mixer MIDI",
++    /* the firmware's own name: hosts show it, and Amalthea and the web installer look for it */
++    "Dueler",
++    "DUELER-01",
++    "Dueler console",
++    "Dueler MIDI",
 +#elif SMC_MIXER
      "SMC-Mixer open fw",
      "0001",
      "SMC-Mixer console",
-@@ -69,6 +115,9 @@ static const char *const strings[] = {
+@@ -69,6 +118,11 @@ static const char *const strings[] = {
      "SMC-PAD console",
      "SMC-PAD MIDI",
  #endif
-+#if SMCPAD_USB_AUDIO
++#if SMC_MIXER && SMCPAD_USB_AUDIO
++    "Dueler",                   /* the audio interface: macOS names the sound input after it */
++#elif SMCPAD_USB_AUDIO
 +    "USB audio",
 +#endif
  };

@@ -219,8 +219,9 @@ it is close by), and switch Bluetooth on.
 
 ## USB audio
 
-Over USB the Mixer is a stereo audio interface at 24 kHz, "SMC-Mixer Drone": record it straight into a DAW,
-while Bluetooth plays too. It also has a serial console (115200 baud, one command per line; `help` lists them)
+Over USB the Mixer is a stereo sound input at 24 kHz, named "Dueler": record it straight into a DAW, while
+Bluetooth plays too. It also plays into a TRIMUI Brick running [Amalthea](https://nzimas.github.io/amalthea/)
+(build 222 or later). It also has a serial console (115200 baud, one command per line; `help` lists them)
 for testing and for setting values by number.
 
 # First drone

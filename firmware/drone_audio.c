@@ -419,9 +419,9 @@ static void command(char *line)
         smcpad_enter_bootloader();
     } else if (*line) {
 #if SMCPAD_BT_AUDIO
-        reply("Dueler build 15 stereo | faders HEX | live | pause | stop | new | morph [S] | recipe N | drone | mixed | circuit [S] | key N | reverb [MIX DECAY DAMP MOTION] | volume [N] | filter [N] | rec | save|load N | mods | pan|mod|link|hold|gate S V | bench | test | bt on|off|list | pair HEXADDRESS | status | reboot | dfu\r\n");
+        reply("Dueler build 18 stereo | faders HEX | live | pause | stop | new | morph [S] | recipe N | drone | mixed | circuit [S] | key N | reverb [MIX DECAY DAMP MOTION] | volume [N] | filter [N] | rec | save|load N | mods | pan|mod|link|hold|gate S V | bench | test | bt on|off|list | pair HEXADDRESS | status | reboot | dfu\r\n");
 #else
-        reply("Dueler build 15 USB | faders HEX | live | pause | stop | new | morph [S] | recipe N | drone | mixed | circuit [S] | key N | reverb [MIX DECAY DAMP MOTION] | volume [N] | filter [N] | rec | save|load N | mods | pan|mod|link|hold|gate S V | bench | test | reboot | dfu\r\n");
+        reply("Dueler build 18 USB | faders HEX | live | pause | stop | new | morph [S] | recipe N | drone | mixed | circuit [S] | key N | reverb [MIX DECAY DAMP MOTION] | volume [N] | filter [N] | rec | save|load N | mods | pan|mod|link|hold|gate S V | bench | test | reboot | dfu\r\n");
 #endif
     }
 }

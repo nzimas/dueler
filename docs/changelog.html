@@ -44,6 +44,12 @@
     <main>
 <h1 id="changelog">Changelog</h1>
 <p>Dueler counts its releases as builds.</p>
+<h2 id="build-18-2026-12-18">Build 18 (2026-12-18)</h2>
+<ul>
+<li>USB audio works on older Linux hosts, among them the TRIMUI Brick running <a href="https://nzimas.github.io/amalthea/">Amalthea</a>: the audio interfaces come before the serial and MIDI ones. Amalthea 222 or later shows the Mixer as DUELER.</li>
+<li>Over USB the Mixer is called Dueler everywhere: the device, its sound input, its MIDI port and its console. It was "SMC-Mixer Drone". A Mac may ask once more to allow the accessory, and a DAW may need the new sound input picked again.</li>
+<li>Builds 16 and 17 were steps towards this one and were not released.</li>
+</ul>
 <h2 id="build-15-first-public-release-2026-12-17">Build 15, first public release (2026-12-17)</h2>
 <ul>
 <li>The Bluetooth button switches Bluetooth on and off only when held for a second, so a stray tap during a performance cannot cut the speaker off. Shift or Play pressed during the hold cancels it.</li>

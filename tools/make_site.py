@@ -22,7 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 DOCS = ROOT / "docs"
 REPO = "https://github.com/nzimas/dueler"
 NAME = "Dueler"
-VERSION = "15"           # the build number
+VERSION = "18"           # the build number
 CSS_V = hashlib.sha256((DOCS / "css/site.css").read_bytes()).hexdigest()[:10]
 LOGO_V = hashlib.sha256((ROOT / "assets/logo/dueler-logotype-white.svg").read_bytes()).hexdigest()[:10]
 

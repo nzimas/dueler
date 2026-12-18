@@ -1,9 +1,9 @@
 {
-  "version": "15",
+  "version": "18",
   "files": {
     "app": {
       "file": "dueler.bin",
-      "sha256": "942203a5bfa1c931fc9c1c6c30347e4bff573310e78234523948933b78e2db01"
+      "sha256": "d4cffd2e28f9d8cf13d7297983246057d9d4ce3fb9cb32ea00f0700b416921ac"
     },
     "install": {
       "file": "install.bin",
