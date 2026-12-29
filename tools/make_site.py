@@ -130,7 +130,7 @@ def to_html(md, toc):
     return "\n".join(out)
 
 
-DONATE = """<form class="donate {cls}" action="https://www.paypal.com/cgi-bin/webscr" method="post" target="_top">
+DONATE = """<form class="donate {cls}" action="https://www.paypal.com/cgi-bin/webscr" method="post" target="_blank" rel="noopener">
       <input type="hidden" name="cmd" value="_xclick">
       <input type="hidden" name="business" value="nzimas.lv@gmail.com">
       <input type="hidden" name="item_name" value="Support Dueler">
